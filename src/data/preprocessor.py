@@ -1,0 +1,224 @@
+"""
+Preprocessing pipeline for MLP breast cancer dataset.
+Handles normalization, label encoding, and train/validation split.
+"""
+
+import numpy as np
+from pathlib import Path
+from typing import Tuple, Dict, TypedDict
+import json
+from .data_utils import load_csv, save_data, examine_dataset
+
+# X stands for features, y stands for labels
+class SplittedDataSet(TypedDict):
+    X_train: np.ndarray
+    y_train: np.ndarray
+    X_val: np.ndarray
+    y_val: np.ndarray
+
+
+class Preprocessor:
+    
+    def __init__(self, seed: int = 42):
+        self.seed = seed
+        np.random.seed(seed)
+        
+        self.feature_mean = None
+        self.feature_std = None
+        self.label_mapping = None
+        self.label_inv_mapping = None
+    
+    def encode_labels(self, unique_labels: list, labels: np.ndarray) -> np.ndarray:
+        """
+        Encode categorical labels (M/B) to numeric values (0/1).
+        """
+        
+        self.label_mapping = {label: idx for idx, label in enumerate(sorted(unique_labels))}
+        self.label_inv_mapping = {idx: label for label, idx in self.label_mapping.items()}
+        
+        encoded = np.array([self.label_mapping[label] for label in labels])
+        
+        return encoded
+    
+    def normalize_features(self, features: np.ndarray, fit: bool = True) -> np.ndarray:
+        """
+        Normalize features using standardization (z-score normalization).
+        Formula: X_normalized = (X - mean) / std
+        """
+        if fit:
+            self.feature_mean = np.mean(features, axis=0)
+            self.feature_std = np.std(features, axis=0)
+
+            # Avoid division by zero
+            self.feature_std[self.feature_std == 0] = 1.0
+            print(f"[INFO] Normalization statistics computed")
+            print(f"       Mean: {self.feature_mean[:5]}... (showing first 5)")
+            print(f"       Std:  {self.feature_std[:5]}... (showing first 5)")
+        
+        normalized = (features - self.feature_mean) / self.feature_std
+        return normalized
+    
+    def split_data_into_train_and_validation(self, features: np.ndarray, labels: np.ndarray, 
+                       val_split: float = 0.2) -> SplittedDataSet:
+        n_samples = features.shape[0]
+        n_train = int(n_samples * (1 - val_split))
+        
+        indices = np.arange(n_samples)
+        np.random.shuffle(indices)
+        
+        train_indices = indices[:n_train]
+        val_indices = indices[n_train:]
+        
+        X_train, X_val = features[train_indices], features[val_indices]
+        y_train, y_val = labels[train_indices], labels[val_indices]
+        
+        print(f"[INFO] Train/Val split: {len(train_indices)} train, {len(val_indices)} val")
+        
+        return {
+            'X_train': X_train,
+            'X_val': X_val,
+            'y_train': y_train,
+            'y_val': y_val
+        }
+    
+    def preprocess(self, dataset_path: str, val_split: float = 0.2) -> Dict:
+        """
+        Full preprocessing pipeline: load → encode → normalize → split.
+        """
+        print("\n" + "="*60)
+        print("PREPROCESSING PIPELINE")
+        print("="*60)
+        
+        print("\n[STEP 1] Loading data...")
+        data, header = load_csv(dataset_path)
+        
+        print("\n[STEP 2] Examining dataset...")
+        metadata = examine_dataset(data, header, verbose=True)
+        
+        print(f"[STEP 3] Removing ID column...")
+        data = metadata['samples'][:, 1:]
+        header = metadata['columns'][1:]
+        
+        print("\n[STEP 4] Extracting features and labels...")
+        features = metadata['features']
+        labels = metadata['labels']
+        unique_labels = metadata['unique_labels']
+        
+        print("\n[STEP 5] Encoding labels...")
+        encoded_labels = self.encode_labels(unique_labels, labels)
+        
+        print("\n[STEP 6] Normalizing features...")
+        normalized_features = self.normalize_features(features, fit=True)
+        
+        # Step 7: Train/validation split
+        print("\n[STEP 7] Splitting into train/validation sets...")
+        split_result = self.split_data_into_train_and_validation(
+            normalized_features, encoded_labels, val_split=val_split
+        )
+        
+        print("\n" + "="*60)
+        print("PREPROCESSING COMPLETE")
+        print("="*60 + "\n")
+        
+        result = {
+            'X_train': split_result['X_train'],
+            'X_val': split_result['X_val'],
+            'y_train': split_result['y_train'],
+            'y_val': split_result['y_val'],
+            'feature_mean': self.feature_mean,
+            'feature_std': self.feature_std,
+            'label_mapping': self.label_mapping,
+            'label_inv_mapping': self.label_inv_mapping,
+            'n_features': split_result['X_train'].shape[1],
+            'n_classes': len(unique_labels),
+        }
+        
+        return result
+    
+    def save_preprocessed_data(self, result: Dict, output_dir: str = ".") -> None:
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        
+        np.savez_compressed(
+            output_dir / "train_data.npz",
+            X=result['X_train'],
+            y=result['y_train']
+        )
+        print(f"[INFO] Saved training data to {output_dir / 'train_data.npz'}")
+        
+        np.savez_compressed(
+            output_dir / "val_data.npz",
+            X=result['X_val'],
+            y=result['y_val']
+        )
+        print(f"[INFO] Saved validation data to {output_dir / 'val_data.npz'}")
+        
+        norm_stats = {
+            'feature_mean': result['feature_mean'].tolist(),
+            'feature_std': result['feature_std'].tolist(),
+            'label_mapping': result['label_mapping'],
+            'label_inv_mapping': {str(k): v for k, v in result['label_inv_mapping'].items()},
+            'n_features': result['n_features'],
+            'n_classes': result['n_classes'],
+        }
+        
+        with open(output_dir / "normalization_stats.json", 'w') as f:
+            json.dump(norm_stats, f, indent=2)
+        print(f"[INFO] Saved normalization stats to {output_dir / 'normalization_stats.json'}")
+    
+    def load_preprocessed_data(self, train_path: str, val_path: str, stats_path: str) -> Dict:
+        """
+        Load preprocessed data and statistics.
+        """
+        # Load data
+        train_data = np.load(train_path)
+        X_train, y_train = train_data['X'], train_data['y']
+        
+        val_data = np.load(val_path)
+        X_val, y_val = val_data['X'], val_data['y']
+        
+        # Load statistics
+        with open(stats_path, 'r') as f:
+            stats = json.load(f)
+        
+        # Restore label inverse mapping
+        label_inv_mapping = {int(k): v for k, v in stats['label_inv_mapping'].items()}
+        
+        return {
+            'X_train': X_train,
+            'X_val': X_val,
+            'y_train': y_train,
+            'y_val': y_val,
+            'feature_mean': np.array(stats['feature_mean']),
+            'feature_std': np.array(stats['feature_std']),
+            'label_mapping': stats['label_mapping'],
+            'label_inv_mapping': label_inv_mapping,
+            'n_features': stats['n_features'],
+            'n_classes': stats['n_classes'],
+        }
+
+
+def preprocess_pipeline(args):
+    preprocessor = Preprocessor(seed=args.seed)
+    
+    result = preprocessor.preprocess(args.dataset, val_split=0.2)
+    
+    preprocessor.save_preprocessed_data(result, output_dir="src/data")
+    
+    print("\n✓ Preprocessing complete! Data ready for training.")
+    print(f"  - Training samples: {result['X_train'].shape[0]}")
+    print(f"  - Validation samples: {result['X_val'].shape[0]}")
+    print(f"  - Features: {result['n_features']}")
+    print(f"  - Classes: {result['n_classes']}")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset", default="dataset/data.csv")
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+    
+    preprocessor = Preprocessor(seed=args.seed)
+    result = preprocessor.preprocess(args.dataset)
+    preprocessor.save_preprocessed_data(result, output_dir="src/data")

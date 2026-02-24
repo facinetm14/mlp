@@ -1,0 +1,37 @@
+# Virtual Environment
+venv/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Generated Data & Models
+src/data/*.npz
+src/data/normalization_stats.json
+model/
+visualization/
+
+# Outputs & Plots
+*.png
+*.pkl
+*.pth
+
+# Environment
+.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+CONTEXT.md
+PLAN.md
+
