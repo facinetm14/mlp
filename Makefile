@@ -1,4 +1,4 @@
-.PHONY: help preprocess train predict clean test install
+.PHONY: help preprocess train predict clean test install pipeline
 
 PYTHON := ./venv/bin/python3
 SYSTEM_PYTHON := python3
@@ -6,11 +6,38 @@ SYSTEM_PYTHON := python3
 # Project directories
 DATASET := dataset/data.csv
 CONFIG := config.json
-TRAIN_DATA := data/train.csv
-VAL_DATA := data/validation.csv
-MODEL_DIR := model
-VIZ_DIR := visualization
+TRAIN_DATA := output/data/train_data.npz
+VAL_DATA := output/data/val_data.npz
+MODEL_DIR := output/model
+VIZ_DIR := output/visualization
 SEED := 42
+
+VERBOSE ?= 1
+ARGS ?=
+PREPROCESS_ARGS ?=
+TRAIN_ARGS ?=
+PREDICT_ARGS ?=
+INPUT ?=
+OUTPUT ?=
+
+ifeq ($(VERBOSE),1)
+VERBOSE_FLAG := --verbose
+else
+VERBOSE_FLAG :=
+endif
+
+COMMON_ARGS := \
+	--config $(CONFIG) \
+	--train-data $(TRAIN_DATA) \
+	--val-data $(VAL_DATA) \
+	--model-dir $(MODEL_DIR) \
+	--viz-dir $(VIZ_DIR) \
+	--seed $(SEED) \
+	$(VERBOSE_FLAG)
+
+PREDICT_IO_ARGS := \
+	$(if $(INPUT),--input $(INPUT),) \
+	$(if $(OUTPUT),--output $(OUTPUT),)
 
 help:
 	@echo "MLP Neural Network Project - Available Commands"
@@ -32,6 +59,9 @@ help:
 	@echo "  make preprocess"
 	@echo "  make train"
 	@echo "  make predict INPUT=data/test_sample.csv OUTPUT=predictions.csv"
+	@echo "  make train ARGS='--seed 7 --verbose'"
+	@echo "  make preprocess PREPROCESS_ARGS='--dataset dataset/data.csv'"
+	@echo "  make predict PREDICT_ARGS='--input data/test.csv --output preds.csv'"
 	@echo ""
 
 install:
@@ -46,52 +76,37 @@ preprocess:
 	@echo "Starting preprocessing phase..."
 	$(PYTHON) src/main.py preprocess \
 		--dataset $(DATASET) \
-		--config $(CONFIG) \
-		--train-data $(TRAIN_DATA) \
-		--val-data $(VAL_DATA) \
-		--model-dir $(MODEL_DIR) \
-		--viz-dir $(VIZ_DIR) \
-		--seed $(SEED) \
-		--verbose
+		$(COMMON_ARGS) \
+		$(ARGS) \
+		$(PREPROCESS_ARGS)
 
 train:
 	@echo "Starting training phase..."
 	$(PYTHON) src/main.py train \
-		--config $(CONFIG) \
-		--train-data $(TRAIN_DATA) \
-		--val-data $(VAL_DATA) \
-		--model-dir $(MODEL_DIR) \
-		--viz-dir $(VIZ_DIR) \
-		--seed $(SEED) \
-		--verbose
+		$(COMMON_ARGS) \
+		$(ARGS) \
+		$(TRAIN_ARGS)
 
 predict:
 	@echo "Starting prediction phase..."
-	@if [ -z "$(INPUT)" ]; then \
-		echo "Error: INPUT variable is required"; \
-		echo "Usage: make predict INPUT=<input_file> [OUTPUT=<output_file>]"; \
-		exit 1; \
-	fi
 	$(PYTHON) src/main.py predict \
-		--config $(CONFIG) \
-		--model-dir $(MODEL_DIR) \
-		--input $(INPUT) \
-		$(if $(OUTPUT),--output $(OUTPUT),) \
-		--verbose
+		$(COMMON_ARGS) \
+		$(PREDICT_IO_ARGS) \
+		$(ARGS) \
+		$(PREDICT_ARGS)
 
 clean:
 	@echo "Cleaning up generated files..."
 	rm -rf $(MODEL_DIR)/*.npz $(MODEL_DIR)/*.json
 	rm -rf $(VIZ_DIR)/*.png
 	rm -rf $(TRAIN_DATA) $(VAL_DATA)
+	rm -rf output/data/normalization_stats.json
 	rm -rf __pycache__ src/__pycache__
 	@echo "Clean complete!"
 
-# Full pipeline: preprocess -> train
 pipeline: preprocess train
 	@echo "Pipeline complete: preprocessing and training finished!"
 
-# Run tests (placeholder for Phase 8+)
 test:
 	@echo "Running tests..."
 	@echo "Test suite coming in future phases"

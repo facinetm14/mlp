@@ -7,11 +7,8 @@ __pycache__/
 *$py.class
 *.so
 
-# Generated Data & Models
-src/data/*.npz
-src/data/normalization_stats.json
-model/
-visualization/
+# Generated outputs
+output/
 
 # Outputs & Plots
 *.png
@@ -34,4 +31,3 @@ Thumbs.db
 
 CONTEXT.md
 PLAN.md
-

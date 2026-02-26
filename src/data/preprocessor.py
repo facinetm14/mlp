@@ -5,7 +5,7 @@ Handles normalization, label encoding, and train/validation split.
 
 import numpy as np
 from pathlib import Path
-from typing import Tuple, Dict, TypedDict
+from typing import Tuple, Dict, TypedDict, Optional
 import json
 from .data_utils import load_csv, save_data, examine_dataset
 
@@ -135,23 +135,38 @@ class Preprocessor:
         
         return result
     
-    def save_preprocessed_data(self, result: Dict, output_dir: str = ".") -> None:
+    def save_preprocessed_data(
+        self,
+        result: Dict,
+        output_dir: str = ".",
+        train_path: Optional[str] = None,
+        val_path: Optional[str] = None,
+        stats_path: Optional[str] = None,
+    ) -> None:
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        
+
+        train_file = Path(train_path) if train_path else output_dir / "train_data.npz"
+        val_file = Path(val_path) if val_path else output_dir / "val_data.npz"
+        stats_file = Path(stats_path) if stats_path else output_dir / "normalization_stats.json"
+
+        train_file.parent.mkdir(parents=True, exist_ok=True)
+        val_file.parent.mkdir(parents=True, exist_ok=True)
+        stats_file.parent.mkdir(parents=True, exist_ok=True)
+
         np.savez_compressed(
-            output_dir / "train_data.npz",
+            train_file,
             X=result['X_train'],
             y=result['y_train']
         )
-        print(f"[INFO] Saved training data to {output_dir / 'train_data.npz'}")
+        print(f"[INFO] Saved training data to {train_file}")
         
         np.savez_compressed(
-            output_dir / "val_data.npz",
+            val_file,
             X=result['X_val'],
             y=result['y_val']
         )
-        print(f"[INFO] Saved validation data to {output_dir / 'val_data.npz'}")
+        print(f"[INFO] Saved validation data to {val_file}")
         
         norm_stats = {
             'feature_mean': result['feature_mean'].tolist(),
@@ -162,9 +177,9 @@ class Preprocessor:
             'n_classes': result['n_classes'],
         }
         
-        with open(output_dir / "normalization_stats.json", 'w') as f:
+        with open(stats_file, 'w') as f:
             json.dump(norm_stats, f, indent=2)
-        print(f"[INFO] Saved normalization stats to {output_dir / 'normalization_stats.json'}")
+        print(f"[INFO] Saved normalization stats to {stats_file}")
     
     def load_preprocessed_data(self, train_path: str, val_path: str, stats_path: str) -> Dict:
         """
@@ -201,9 +216,16 @@ class Preprocessor:
 def preprocess_pipeline(args):
     preprocessor = Preprocessor(seed=args.seed)
     
-    result = preprocessor.preprocess(args.dataset, val_split=0.2)
+    result = preprocessor.preprocess(args.dataset, val_split=args.config_data["data"]["val_split"])
     
-    preprocessor.save_preprocessed_data(result, output_dir="src/data")
+    output_dir = str(Path(args.train_data).parent)
+    preprocessor.save_preprocessed_data(
+        result,
+        output_dir=output_dir,
+        train_path=args.train_data,
+        val_path=args.val_data,
+        stats_path=str(Path(args.train_data).with_name("normalization_stats.json")),
+    )
     
     print("\n✓ Preprocessing complete! Data ready for training.")
     print(f"  - Training samples: {result['X_train'].shape[0]}")
@@ -221,4 +243,4 @@ if __name__ == "__main__":
     
     preprocessor = Preprocessor(seed=args.seed)
     result = preprocessor.preprocess(args.dataset)
-    preprocessor.save_preprocessed_data(result, output_dir="src/data")
+    preprocessor.save_preprocessed_data(result, output_dir="output/data")

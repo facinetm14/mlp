@@ -1,34 +1,17 @@
 """
 Core MLP (Multilayer Perceptron) implementation with feedforward and backpropagation.
+    Architecture:
+    - Fully connected layers
+    - ReLU activation for hidden layers
+    - Softmax activation for output layer
 """
 
 import numpy as np
 from typing import List, Dict, Tuple
 
 
-class MLP:
-    """
-    Feedforward Multilayer Perceptron neural network.
-    
-    Architecture:
-    - Fully connected layers
-    - ReLU activation for hidden layers
-    - Softmax activation for output layer
-    """
-    
+class MLP: 
     def __init__(self, layer_dims: List[int], seed: int = 42):
-        """
-        Initialize the neural network.
-        
-        Args:
-            layer_dims: List of dimensions for each layer
-                       Example: [30, 16, 8, 2] means:
-                       - Input: 30 features
-                       - Hidden layer 1: 16 neurons
-                       - Hidden layer 2: 8 neurons
-                       - Output: 2 neurons (binary classification)
-            seed: Random seed for reproducibility
-        """
         np.random.seed(seed)
         
         self.layer_dims = layer_dims
@@ -45,14 +28,14 @@ class MLP:
         self.params = {}
         
         self.cache = {}
+        self.gradients = {}
         
         self._initialize_parameters()
     
     def _initialize_parameters(self) -> None:
         """
         Initialize weights using Xavier(Glorot) initialization and biases to zeros.
-        Xavier Initialization (also called Glorot):
-            W ~ Uniform[-sqrt(6/(n_in + n_out)), sqrt(6/(n_in + n_out))]
+        Xavier Initialization (also called Glorot): W ~ Uniform[-sqrt(6/(n_in + n_out)), sqrt(6/(n_in + n_out))]
         This helps prevent vanishing/exploding gradients at initialization.
         """
         for layer_idx in range(1, self.n_layers):
@@ -70,12 +53,6 @@ class MLP:
             print(f"[MLP] Layer {layer_idx}: W shape {W.shape}, b shape {b.shape}")
     
     def get_parameters_dict(self) -> Dict:
-        """
-        Return parameters as a dictionary for saving/loading.
-        
-        Returns:
-            Dictionary with all weights and biases
-        """
         params = {}
         for layer_idx in self.weights:
             params[f'W{layer_idx}'] = self.weights[layer_idx]
@@ -83,12 +60,6 @@ class MLP:
         return params
     
     def set_parameters_dict(self, params: Dict) -> None:
-        """
-        Set parameters from a dictionary (for loading saved models).
-        
-        Args:
-            params: Dictionary with W and b arrays
-        """
         for layer_idx in self.weights:
             params_key_w = f'W{layer_idx}'
             params_key_b = f'b{layer_idx}'
@@ -97,41 +68,18 @@ class MLP:
                 self.weights[layer_idx] = params[params_key_w]
                 self.biases[layer_idx] = params[params_key_b]
     
-    def forward(self, X: np.ndarray) -> Tuple[np.ndarray, Dict]:
-        """
-        Forward propagation through the network.
-        
-        Computes activations layer by layer:
-        - For each layer l: 
-            Z[l] = A[l-1] @ W[l] + b[l]
-            A[l] = activation(Z[l])
-        
-        - Hidden layers use ReLU: max(0, Z)
-        - Output layer uses Softmax: exp(Z) / sum(exp(Z))
-        
-        Args:
-            X: Input data, shape (n_samples, n_features)
-            
-        Returns:
-            Tuple of (output, cache)
-            - output: Predicted probabilities, shape (n_samples, n_classes)
-            - cache: Activations and pre-activations for backprop
-        """
-        cache = {'A0': X}  # Store input as first activation
+    def forward_propagation(self, X: np.ndarray) -> Tuple[np.ndarray, Dict]:
+        cache = {'A0': X}
         A = X
         
-        # Forward pass through all layers
         for layer_idx in range(1, self.n_layers):
             Z = A @ self.weights[layer_idx] + self.biases[layer_idx]
             cache[f'Z{layer_idx}'] = Z
             
-            # Activation function
             if layer_idx < self.n_layers - 1:
-                # Hidden layer: ReLU
                 A = np.maximum(0, Z)
                 cache[f'A{layer_idx}'] = A
             else:
-                # Output layer: Softmax
                 A = self._softmax(Z)
                 cache[f'A{layer_idx}'] = A
         
@@ -142,17 +90,9 @@ class MLP:
     def _softmax(Z: np.ndarray) -> np.ndarray:
         """
         Softmax activation.
-        
         Formula: softmax(Z) = exp(Z) / sum(exp(Z))
-        
         Numerically stable version using log-sum-exp trick:
             softmax(Z) = exp(Z - max(Z)) / sum(exp(Z - max(Z)))
-        
-        Args:
-            Z: Pre-activation values, shape (n_samples, n_classes)
-            
-        Returns:
-            Probabilities, shape (n_samples, n_classes), sum to 1 per sample
         """
         Z_shifted = Z - np.max(Z, axis=1, keepdims=True)
         exp_Z = np.exp(Z_shifted)
@@ -161,30 +101,11 @@ class MLP:
     
     @staticmethod
     def _relu_derivative(Z: np.ndarray) -> np.ndarray:
-        """
-        Derivative of ReLU activation.
-        
-        Formula: d/dZ ReLU(Z) = 1 if Z > 0, else 0
-        
-        Args:
-            Z: Pre-activation values
-            
-        Returns:
-            Gradient w.r.t. Z
-        """
         return (Z > 0).astype(float)
     
     def compute_loss(self, predictions: np.ndarray, y_true: np.ndarray) -> float:
         """
         Compute binary cross-entropy loss.
-        
-        Formula for two-class output:
-            L = -(y*log(p) + (1-y)*log(1-p))
-        
-        Where:
-            - y: true label (0 or 1)
-            - p: predicted probability for class 1
-        
         For numerical stability, we use the formula differently:
             L = -sum(y * log(y_pred[:, 1]) + (1-y) * log(y_pred[:, 0])) / n_samples
         
@@ -197,37 +118,21 @@ class MLP:
         """
         n_samples = y_true.shape[0]
         
-        # Extract probabilities for each class
-        # predictions[:, 0] = P(class 0 = Benign)
-        # predictions[:, 1] = P(class 1 = Malignant)
-        
-        # Clip predictions to avoid log(0)
         epsilon = 1e-7
         predictions = np.clip(predictions, epsilon, 1 - epsilon)
         
-        # Binary cross-entropy for multi-class output
-        # For each sample: -[true_label * log(pred_for_that_label)]
-        loss = -np.sum(np.eye(2)[y_true.astype(int)] * np.log(predictions)) / n_samples
+        n_classes = predictions.shape[1]
+        y_one_hot = np.eye(n_classes)[y_true.astype(int)]
+        loss = -np.sum(y_one_hot * np.log(predictions)) / n_samples
         
         return loss
     
     def compute_accuracy(self, predictions: np.ndarray, y_true: np.ndarray) -> float:
         """
-        Compute classification accuracy.
-        
-        Accuracy = (# correct predictions) / (# total predictions)
-        
-        Args:
-            predictions: Shape (n_samples, 2), softmax probabilities
-            y_true: Shape (n_samples,), binary labels (0 or 1)
-            
-        Returns:
-            Accuracy as percentage (0-100)
+        Formula: (correct predictions) / (total predictions)
         """
-        # Get predicted class: argmax of softmax output
         y_pred = np.argmax(predictions, axis=1)
         
-        # Compare with true labels
         correct = np.sum(y_pred == y_true)
         total = y_true.shape[0]
         
@@ -235,16 +140,6 @@ class MLP:
         return accuracy
     
     def compute_metrics(self, predictions: np.ndarray, y_true: np.ndarray) -> Dict:
-        """
-        Compute all metrics for evaluation.
-        
-        Args:
-            predictions: Shape (n_samples, 2), softmax probabilities
-            y_true: Shape (n_samples,), binary labels
-            
-        Returns:
-            Dictionary with 'loss' and 'accuracy'
-        """
         loss = self.compute_loss(predictions, y_true)
         accuracy = self.compute_accuracy(predictions, y_true)
         
@@ -252,22 +147,82 @@ class MLP:
             'loss': loss,
             'accuracy': accuracy
         }
+
+    def backward_propagation(self, y_true: np.ndarray) -> Dict:
+        if "A0" not in self.cache or f"A{self.n_layers - 1}" not in self.cache:
+            raise ValueError("No forward cache found. Call forward_propagation(X) first.")
+
+        n_samples = y_true.shape[0]
+        if y_true.ndim != 1:
+            raise ValueError("y_true must be a 1D array of class ids.")
+
+        output = self.cache[f"A{self.n_layers - 1}"]
+        if output.shape[0] != n_samples:
+            raise ValueError("y_true length must match the number of forward samples.")
+
+        n_classes = output.shape[1]
+        if np.any(y_true < 0) or np.any(y_true >= n_classes):
+            raise ValueError(
+                f"y_true contains invalid class ids. Expected range [0, {n_classes - 1}]."
+            )
+
+        y_one_hot = np.eye(n_classes)[y_true.astype(int)]
+        gradients = {}
+
+        dZ = (output - y_one_hot) / n_samples
+
+        for layer_idx in range(self.n_layers - 1, 0, -1):
+            A_prev = self.cache[f"A{layer_idx - 1}"]
+            gradients[f"dW{layer_idx}"] = A_prev.T @ dZ
+            gradients[f"db{layer_idx}"] = np.sum(dZ, axis=0, keepdims=True)
+
+            if layer_idx > 1:
+                dA_prev = dZ @ self.weights[layer_idx].T
+                Z_prev = self.cache[f"Z{layer_idx - 1}"]
+                dZ = dA_prev * self._relu_derivative(Z_prev)
+
+        self.gradients = gradients
+        return gradients
+
+    def update_parameters(self, gradients: Dict, learning_rate: float) -> None:
+        if learning_rate <= 0:
+            raise ValueError("learning_rate must be > 0")
+
+        for layer_idx in range(1, self.n_layers):
+            dW_key = f"dW{layer_idx}"
+            db_key = f"db{layer_idx}"
+            if dW_key not in gradients or db_key not in gradients:
+                raise ValueError(f"Missing gradients for layer {layer_idx}")
+
+            self.weights[layer_idx] -= learning_rate * gradients[dW_key]
+            self.biases[layer_idx] -= learning_rate * gradients[db_key]
+
+    def train_step(self, X: np.ndarray, y_true: np.ndarray, learning_rate: float) -> Dict:
+        predictions, _ = self.forward_propagation(X)
+        metrics = self.compute_metrics(predictions, y_true)
+        gradients = self.backward_propagation(y_true)
+        self.update_parameters(gradients, learning_rate)
+        return metrics
+
+    def predict_proba(self, X: np.ndarray) -> np.ndarray:
+        predictions, _ = self.forward_propagation(X)
+        return predictions
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return np.argmax(self.predict_proba(X), axis=1)
     
     def __repr__(self) -> str:
-        """String representation of the network."""
         return f"MLP(layers={self.layer_dims}, n_params={sum(w.size + b.size for w, b in zip(self.weights.values(), self.biases.values()))})"
 
 
 if __name__ == "__main__":
-    # Example usage: Create and test MLP with loss computation
     mlp = MLP(layer_dims=[30, 16, 8, 2], seed=42)
     print(f"\n{mlp}\n")
     
-    # Test forward pass with random data
-    X_test = np.random.randn(5, 30)  # 5 samples, 30 features
-    y_test = np.array([0, 1, 0, 1, 1])  # 5 labels
+    X_test = np.random.randn(5, 30)
+    y_test = np.array([0, 1, 0, 1, 1])
     
-    output, cache = mlp.forward(X_test)
+    output, cache = mlp.forward_propagation(X_test)
     
     print("="*60)
     print("FORWARD PASS TEST")
@@ -277,7 +232,6 @@ if __name__ == "__main__":
     print(f"Output probabilities (first sample): {output[0]}")
     print(f"Sum of probabilities: {output[0].sum():.4f} (should be ~1.0)")
     
-    # Test loss computation
     print("\n" + "="*60)
     print("LOSS COMPUTATION TEST")
     print("="*60)
@@ -286,14 +240,12 @@ if __name__ == "__main__":
     print(f"Loss is positive: {loss > 0} ✓")
     print(f"Loss is finite: {np.isfinite(loss)} ✓")
     
-    # Test accuracy computation
     print("\n" + "="*60)
     print("ACCURACY COMPUTATION TEST")
     print("="*60)
     accuracy = mlp.compute_accuracy(output, y_test)
     print(f"Accuracy: {accuracy:.2f}%")
     
-    # Test metrics together
     print("\n" + "="*60)
     print("COMBINED METRICS TEST")
     print("="*60)

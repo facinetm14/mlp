@@ -5,8 +5,8 @@ Supports three modes: preprocess, train, and predict.
 """
 
 import argparse
-import sys
 from pathlib import Path
+from config import ConfigError, load_config
 
 
 def create_parser():
@@ -39,29 +39,29 @@ def create_parser():
     parser.add_argument(
         "--train-data",
         type=str,
-        default="data/train.csv",
-        help="Path to preprocessed training dataset (default: data/train.csv)",
+        default="output/data/train_data.npz",
+        help="Path to preprocessed training dataset (default: output/data/train_data.npz)",
     )
 
     parser.add_argument(
         "--val-data",
         type=str,
-        default="data/validation.csv",
-        help="Path to preprocessed validation dataset (default: data/validation.csv)",
+        default="output/data/val_data.npz",
+        help="Path to preprocessed validation dataset (default: output/data/val_data.npz)",
     )
 
     parser.add_argument(
         "--model-dir",
         type=str,
-        default="model",
-        help="Directory to save/load model files (default: model)",
+        default="output/model",
+        help="Directory to save/load model files (default: output/model)",
     )
 
     parser.add_argument(
         "--viz-dir",
         type=str,
-        default="visualization",
-        help="Directory to save visualization plots (default: visualization)",
+        default="output/visualization",
+        help="Directory to save visualization plots (default: output/visualization)",
     )
 
     parser.add_argument(
@@ -92,15 +92,28 @@ def create_parser():
     return parser
 
 
+def validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    """Validate mode-specific required arguments."""
+    if args.mode == "predict" and not args.input:
+        parser.error("--input is required when mode is 'predict'")
+
+
 def main():
     """Main entry point."""
     parser = create_parser()
     args = parser.parse_args()
+    validate_args(args, parser)
+
+    try:
+        args.config_data = load_config(args.config)
+    except ConfigError as exc:
+        parser.error(str(exc))
 
     # Create necessary directories if they don't exist
     Path(args.model_dir).mkdir(parents=True, exist_ok=True)
     Path(args.viz_dir).mkdir(parents=True, exist_ok=True)
-    Path("data").mkdir(parents=True, exist_ok=True)
+    Path(args.train_data).parent.mkdir(parents=True, exist_ok=True)
+    Path(args.val_data).parent.mkdir(parents=True, exist_ok=True)
 
     if args.verbose:
         print(f"Mode: {args.mode}")
@@ -118,14 +131,24 @@ def main():
         preprocess_pipeline(args)
         
     elif args.mode == "train":
-        print("[TRAIN MODE] Functionality coming in Phase 4")
-        # from trainer import train_model
-        # train_model(args)
+        try:
+            from trainer.trainer import train_model
+        except ImportError as exc:
+            raise RuntimeError(
+                "Train mode is wired, but trainer module is missing. "
+                "Implement src/trainer/trainer.py with train_model(args)."
+            ) from exc
+        train_model(args)
         
     elif args.mode == "predict":
-        print("[PREDICT MODE] Functionality coming in Phase 7")
-        # from predictor import predict
-        # predict(args)
+        try:
+            from predictor import predict
+        except ImportError as exc:
+            raise RuntimeError(
+                "Predict mode is wired, but predictor module is missing. "
+                "Implement src/predictor.py with predict(args)."
+            ) from exc
+        predict(args)
 
 
 if __name__ == "__main__":
