@@ -5,9 +5,9 @@ Handles normalization, label encoding, and train/validation split.
 
 import numpy as np
 from pathlib import Path
-from typing import Tuple, Dict, TypedDict, Optional
+from typing import Tuple, Dict, TypedDict, Optional, Protocol, cast
 import json
-from .data_utils import load_csv, save_data, examine_dataset
+from .data_utils import load_csv, examine_dataset
 
 # X stands for features, y stands for labels
 class SplittedDataSet(TypedDict):
@@ -15,6 +15,33 @@ class SplittedDataSet(TypedDict):
     y_train: np.ndarray
     X_val: np.ndarray
     y_val: np.ndarray
+
+
+class PreprocessResult(TypedDict):
+    X_train: np.ndarray
+    y_train: np.ndarray
+    X_val: np.ndarray
+    y_val: np.ndarray
+    feature_mean: np.ndarray
+    feature_std: np.ndarray
+    label_mapping: Dict[str, int]
+    label_inv_mapping: Dict[int, str]
+    n_features: int
+    n_classes: int
+
+
+class ConfigData(TypedDict):
+    model: Dict[str, object]
+    training: Dict[str, object]
+    data: Dict[str, object]
+
+
+class PreprocessArgs(Protocol):
+    dataset: str
+    seed: int
+    config_data: ConfigData
+    train_data: str
+    val_data: str
 
 
 class Preprocessor:
@@ -28,7 +55,7 @@ class Preprocessor:
         self.label_mapping = None
         self.label_inv_mapping = None
     
-    def encode_labels(self, unique_labels: list, labels: np.ndarray) -> np.ndarray:
+    def encode_labels(self, unique_labels: list[str], labels: np.ndarray) -> np.ndarray:
         """
         Encode categorical labels (M/B) to numeric values (0/1).
         """
@@ -43,7 +70,7 @@ class Preprocessor:
     def normalize_features(self, features: np.ndarray, fit: bool = True) -> np.ndarray:
         """
         Normalize features using standardization (z-score normalization).
-        Formula: X_normalized = (X - mean) / std
+        Formula: X_normalized = (x - mean) / std
         """
         if fit:
             self.feature_mean = np.mean(features, axis=0)
@@ -51,9 +78,6 @@ class Preprocessor:
 
             # Avoid division by zero
             self.feature_std[self.feature_std == 0] = 1.0
-            print(f"[INFO] Normalization statistics computed")
-            print(f"       Mean: {self.feature_mean[:5]}... (showing first 5)")
-            print(f"       Std:  {self.feature_std[:5]}... (showing first 5)")
         
         normalized = (features - self.feature_mean) / self.feature_std
         return normalized
@@ -81,7 +105,7 @@ class Preprocessor:
             'y_val': y_val
         }
     
-    def preprocess(self, dataset_path: str, val_split: float = 0.2) -> Dict:
+    def preprocess(self, dataset_path: str, val_split: float = 0.2) -> PreprocessResult:
         """
         Full preprocessing pipeline: load → encode → normalize → split.
         """
@@ -95,23 +119,18 @@ class Preprocessor:
         print("\n[STEP 2] Examining dataset...")
         metadata = examine_dataset(data, header, verbose=True)
         
-        print(f"[STEP 3] Removing ID column...")
-        data = metadata['samples'][:, 1:]
-        header = metadata['columns'][1:]
-        
-        print("\n[STEP 4] Extracting features and labels...")
+        print("\n[STEP 3] Extracting features and labels...")
         features = metadata['features']
         labels = metadata['labels']
         unique_labels = metadata['unique_labels']
         
-        print("\n[STEP 5] Encoding labels...")
+        print("\n[STEP 4] Encoding labels...")
         encoded_labels = self.encode_labels(unique_labels, labels)
         
-        print("\n[STEP 6] Normalizing features...")
+        print("\n[STEP 5] Normalizing features...")
         normalized_features = self.normalize_features(features, fit=True)
         
-        # Step 7: Train/validation split
-        print("\n[STEP 7] Splitting into train/validation sets...")
+        print("\n[STEP 6] Splitting into train/validation sets...")
         split_result = self.split_data_into_train_and_validation(
             normalized_features, encoded_labels, val_split=val_split
         )
@@ -120,7 +139,7 @@ class Preprocessor:
         print("PREPROCESSING COMPLETE")
         print("="*60 + "\n")
         
-        result = {
+        result: PreprocessResult = {
             'X_train': split_result['X_train'],
             'X_val': split_result['X_val'],
             'y_train': split_result['y_train'],
@@ -137,7 +156,7 @@ class Preprocessor:
     
     def save_preprocessed_data(
         self,
-        result: Dict,
+        result: PreprocessResult,
         output_dir: str = ".",
         train_path: Optional[str] = None,
         val_path: Optional[str] = None,
@@ -181,22 +200,21 @@ class Preprocessor:
             json.dump(norm_stats, f, indent=2)
         print(f"[INFO] Saved normalization stats to {stats_file}")
     
-    def load_preprocessed_data(self, train_path: str, val_path: str, stats_path: str) -> Dict:
-        """
-        Load preprocessed data and statistics.
-        """
-        # Load data
+    def load_preprocessed_data(
+        self,
+        train_path: str,
+        val_path: str,
+        stats_path: str,
+    ) -> PreprocessResult:
         train_data = np.load(train_path)
         X_train, y_train = train_data['X'], train_data['y']
         
         val_data = np.load(val_path)
         X_val, y_val = val_data['X'], val_data['y']
         
-        # Load statistics
         with open(stats_path, 'r') as f:
             stats = json.load(f)
         
-        # Restore label inverse mapping
         label_inv_mapping = {int(k): v for k, v in stats['label_inv_mapping'].items()}
         
         return {
@@ -213,10 +231,12 @@ class Preprocessor:
         }
 
 
-def preprocess_pipeline(args):
+def preprocess_pipeline(args: PreprocessArgs) -> None:
     preprocessor = Preprocessor(seed=args.seed)
     
-    result = preprocessor.preprocess(args.dataset, val_split=args.config_data["data"]["val_split"])
+    data_cfg = cast(Dict[str, object], args.config_data["data"])
+    val_split = float(data_cfg["val_split"])
+    result = preprocessor.preprocess(args.dataset, val_split=val_split)
     
     output_dir = str(Path(args.train_data).parent)
     preprocessor.save_preprocessed_data(

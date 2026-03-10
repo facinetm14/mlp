@@ -29,6 +29,11 @@ class MLP:
         
         self.cache = {}
         self.gradients = {}
+        self.adam_m_w = {}
+        self.adam_v_w = {}
+        self.adam_m_b = {}
+        self.adam_v_b = {}
+        self.adam_t = 0
         
         self._initialize_parameters()
     
@@ -149,6 +154,15 @@ class MLP:
         }
 
     def backward_propagation(self, y_true: np.ndarray) -> Dict:
+        """Compute gradients via backpropa.
+
+        Formulas (m = batch size):
+        - Output (softmax + cross-entropy): dZ_L = (A_L - Y) / m
+        - Weights: dW_l = A_{l-1}^T @ dZ_l
+        - Biases: db_l = sum(dZ_l, axis=0)
+        - Hidden ReLU: dZ_{l-1} = (dZ_l @ W_l^T) * ReLU'(Z_{l-1})
+        """
+        
         if "A0" not in self.cache or f"A{self.n_layers - 1}" not in self.cache:
             raise ValueError("No forward cache found. Call forward_propagation(X) first.")
 
@@ -197,11 +211,83 @@ class MLP:
             self.weights[layer_idx] -= learning_rate * gradients[dW_key]
             self.biases[layer_idx] -= learning_rate * gradients[db_key]
 
-    def train_step(self, X: np.ndarray, y_true: np.ndarray, learning_rate: float) -> Dict:
+    def update_parameters_adam(
+        self,
+        gradients: Dict,
+        learning_rate: float,
+        beta1: float = 0.9,
+        beta2: float = 0.999,
+        epsilon: float = 1e-8,
+    ) -> None:
+        if learning_rate <= 0:
+            raise ValueError("learning_rate must be > 0")
+        if not (0 < beta1 < 1):
+            raise ValueError("beta1 must satisfy 0 < beta1 < 1")
+        if not (0 < beta2 < 1):
+            raise ValueError("beta2 must satisfy 0 < beta2 < 1")
+        if epsilon <= 0:
+            raise ValueError("epsilon must be > 0")
+
+        self.adam_t += 1
+        for layer_idx in range(1, self.n_layers):
+            weight_grad_key = f"dW{layer_idx}"
+            bias_grad_key = f"db{layer_idx}"
+            if weight_grad_key not in gradients or bias_grad_key not in gradients:
+                raise ValueError(f"Missing gradients for layer {layer_idx}")
+
+            if layer_idx not in self.adam_m_w:
+                self.adam_m_w[layer_idx] = np.zeros_like(self.weights[layer_idx])
+                self.adam_v_w[layer_idx] = np.zeros_like(self.weights[layer_idx])
+                self.adam_m_b[layer_idx] = np.zeros_like(self.biases[layer_idx])
+                self.adam_v_b[layer_idx] = np.zeros_like(self.biases[layer_idx])
+
+            weight_grad = gradients[weight_grad_key]
+            bias_grad = gradients[bias_grad_key]
+
+            m_w = beta1 * self.adam_m_w[layer_idx] + (1 - beta1) * weight_grad
+            v_w = beta2 * self.adam_v_w[layer_idx] + (1 - beta2) * (weight_grad ** 2)
+            m_b = beta1 * self.adam_m_b[layer_idx] + (1 - beta1) * bias_grad
+            v_b = beta2 * self.adam_v_b[layer_idx] + (1 - beta2) * (bias_grad ** 2)
+
+            self.adam_m_w[layer_idx] = m_w
+            self.adam_v_w[layer_idx] = v_w
+            self.adam_m_b[layer_idx] = m_b
+            self.adam_v_b[layer_idx] = v_b
+
+            m_hat_w = m_w / (1 - beta1 ** self.adam_t)
+            v_hat_w = v_w / (1 - beta2 ** self.adam_t)
+            m_hat_b = m_b / (1 - beta1 ** self.adam_t)
+            v_hat_b = v_b / (1 - beta2 ** self.adam_t)
+
+            self.weights[layer_idx] -= learning_rate * m_hat_w / (np.sqrt(v_hat_w) + epsilon)
+            self.biases[layer_idx] -= learning_rate * m_hat_b / (np.sqrt(v_hat_b) + epsilon)
+
+    def train_step(
+        self,
+        X: np.ndarray,
+        y_true: np.ndarray,
+        learning_rate: float,
+        optimizer: str = "sgd",
+        adam_beta1: float = 0.9,
+        adam_beta2: float = 0.999,
+        adam_epsilon: float = 1e-8,
+    ) -> Dict:
         predictions, _ = self.forward_propagation(X)
         metrics = self.compute_metrics(predictions, y_true)
         gradients = self.backward_propagation(y_true)
-        self.update_parameters(gradients, learning_rate)
+        normalized_optimizer = optimizer.strip().lower().replace("-", "_")
+        if normalized_optimizer == "sgd":
+            self.update_parameters(gradients, learning_rate)
+        elif normalized_optimizer == "adam":
+            self.update_parameters_adam(
+                gradients=gradients,
+                learning_rate=learning_rate,
+                beta1=adam_beta1,
+                beta2=adam_beta2,
+                epsilon=adam_epsilon,
+            )
+        else:
+            raise ValueError(f"Unsupported optimizer '{optimizer}'. Expected one of: sgd, adam")
         return metrics
 
     def predict_proba(self, X: np.ndarray) -> np.ndarray:

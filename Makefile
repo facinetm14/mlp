@@ -1,4 +1,4 @@
-.PHONY: help preprocess train predict clean test install pipeline
+.PHONY: help preprocess train predict clean test install pipeline require_config
 
 PYTHON := ./venv/bin/python3
 SYSTEM_PYTHON := python3
@@ -17,8 +17,8 @@ ARGS ?=
 PREPROCESS_ARGS ?=
 TRAIN_ARGS ?=
 PREDICT_ARGS ?=
-INPUT ?=
-OUTPUT ?=
+INPUT_PATH ?=
+OUTPUT_PATH ?=
 
 ifeq ($(VERBOSE),1)
 VERBOSE_FLAG := --verbose
@@ -36,8 +36,8 @@ COMMON_ARGS := \
 	$(VERBOSE_FLAG)
 
 PREDICT_IO_ARGS := \
-	$(if $(INPUT),--input $(INPUT),) \
-	$(if $(OUTPUT),--output $(OUTPUT),)
+	$(if $(INPUT_PATH),--input-path $(INPUT_PATH),) \
+	$(if $(OUTPUT_PATH),--output-path $(OUTPUT_PATH),)
 
 help:
 	@echo "MLP Neural Network Project - Available Commands"
@@ -54,14 +54,18 @@ help:
 	@echo ""
 	@echo "Utility:"
 	@echo "  make help         - Display this help message"
+	@echo "  make test         - Run unit tests"
 	@echo ""
 	@echo "Example Usage:"
 	@echo "  make preprocess"
 	@echo "  make train"
-	@echo "  make predict INPUT=data/test_sample.csv OUTPUT=predictions.csv"
+	@echo "  make predict INPUT_PATH=data/test_sample.csv OUTPUT_PATH=predictions.csv"
 	@echo "  make train ARGS='--seed 7 --verbose'"
+	@echo "  make train TRAIN_ARGS='--layer 24 24 12 --epochs 84 --loss CategoricalCrossentropy --basch_size 8 --learning-rate 0.00314'"
+	@echo "  make train TRAIN_ARGS='--optimizer adam'"
+	@echo "  make train TRAIN_ARGS='--optimizer adam --adam-beta1 0.9 --adam-beta2 0.999 --adam-epsilon 1e-8'"
 	@echo "  make preprocess PREPROCESS_ARGS='--dataset dataset/data.csv'"
-	@echo "  make predict PREDICT_ARGS='--input data/test.csv --output preds.csv'"
+	@echo "  make predict PREDICT_ARGS='--input-path data/test.csv --output-path preds.csv'"
 	@echo ""
 
 install:
@@ -71,8 +75,14 @@ install:
 	./venv/bin/pip install -r requirements.txt
 	@echo "✓ Installation complete!"
 
-# Preprocess the dataset
-preprocess:
+require_config:
+	@if [ ! -f "$(CONFIG)" ]; then \
+		echo "Error: config file not found at '$(CONFIG)'"; \
+		echo "Tip: create config.json or pass CONFIG=<path>"; \
+		exit 1; \
+	fi
+
+preprocess: require_config
 	@echo "Starting preprocessing phase..."
 	$(PYTHON) src/main.py preprocess \
 		--dataset $(DATASET) \
@@ -80,14 +90,14 @@ preprocess:
 		$(ARGS) \
 		$(PREPROCESS_ARGS)
 
-train:
+train: require_config
 	@echo "Starting training phase..."
 	$(PYTHON) src/main.py train \
 		$(COMMON_ARGS) \
 		$(ARGS) \
 		$(TRAIN_ARGS)
 
-predict:
+predict: require_config
 	@echo "Starting prediction phase..."
 	$(PYTHON) src/main.py predict \
 		$(COMMON_ARGS) \
@@ -99,8 +109,7 @@ clean:
 	@echo "Cleaning up generated files..."
 	rm -rf $(MODEL_DIR)/*.npz $(MODEL_DIR)/*.json
 	rm -rf $(VIZ_DIR)/*.png
-	rm -rf $(TRAIN_DATA) $(VAL_DATA)
-	rm -rf output/data/normalization_stats.json
+	rm -rf output/data/*.csv output/data/*.npz output/data/normalization_stats.json
 	rm -rf __pycache__ src/__pycache__
 	@echo "Clean complete!"
 
@@ -109,4 +118,4 @@ pipeline: preprocess train
 
 test:
 	@echo "Running tests..."
-	@echo "Test suite coming in future phases"
+	$(PYTHON) -m unittest discover -s tests -p 'test_*.py'

@@ -1,18 +1,19 @@
-from pathlib import Path
 import json
+from pathlib import Path
+from typing import Any
 
 
 class ConfigError(ValueError):
     """Raised when config content is missing or invalid."""
 
 
-def _ensure_keys(obj: dict, keys: list[str], where: str) -> None:
+def _ensure_keys(obj: dict[str, Any], keys: list[str], where: str) -> None:
     missing = [key for key in keys if key not in obj]
     if missing:
         raise ConfigError(f"Missing key(s) in {where}: {', '.join(missing)}")
 
 
-def _require_type(value, expected_type, path: str) -> None:
+def _require_type(value: Any, expected_type: Any, path: str) -> None:
     if not isinstance(value, expected_type):
         exp = (
             ", ".join(t.__name__ for t in expected_type)
@@ -22,7 +23,7 @@ def _require_type(value, expected_type, path: str) -> None:
         raise ConfigError(f"'{path}' must be of type {exp}")
 
 
-def validate_config(config: dict) -> None:
+def validate_config(config: dict[str, Any]) -> None:
     _require_type(config, dict, "root")
     _ensure_keys(config, ["model", "training", "data"], "root")
 
@@ -41,6 +42,7 @@ def validate_config(config: dict) -> None:
             "epochs",
             "learning_rate",
             "batch_size",
+            "loss",
             "shuffle",
             "print_every",
             "early_stopping_patience",
@@ -62,18 +64,28 @@ def validate_config(config: dict) -> None:
     epochs = training["epochs"]
     learning_rate = training["learning_rate"]
     batch_size = training["batch_size"]
+    loss = training["loss"]
     shuffle = training["shuffle"]
     print_every = training["print_every"]
     early_stopping_patience = training["early_stopping_patience"]
     min_delta = training["min_delta"]
+    optimizer = training.get("optimizer", "sgd")
+    adam_beta1 = training.get("adam_beta1", 0.9)
+    adam_beta2 = training.get("adam_beta2", 0.999)
+    adam_epsilon = training.get("adam_epsilon", 1e-8)
 
     _require_type(epochs, int, "training.epochs")
     _require_type(learning_rate, (int, float), "training.learning_rate")
     _require_type(batch_size, int, "training.batch_size")
+    _require_type(loss, str, "training.loss")
     _require_type(shuffle, bool, "training.shuffle")
     _require_type(print_every, int, "training.print_every")
     _require_type(early_stopping_patience, int, "training.early_stopping_patience")
     _require_type(min_delta, (int, float), "training.min_delta")
+    _require_type(optimizer, str, "training.optimizer")
+    _require_type(adam_beta1, (int, float), "training.adam_beta1")
+    _require_type(adam_beta2, (int, float), "training.adam_beta2")
+    _require_type(adam_epsilon, (int, float), "training.adam_epsilon")
 
     if epochs <= 0:
         raise ConfigError("training.epochs must be > 0")
@@ -81,12 +93,26 @@ def validate_config(config: dict) -> None:
         raise ConfigError("training.learning_rate must be > 0")
     if batch_size <= 0:
         raise ConfigError("training.batch_size must be > 0")
+    normalized_loss = loss.strip().lower().replace("-", "_")
+    if normalized_loss not in {"categorical_crossentropy", "categoricalcrossentropy", "cce"}:
+        raise ConfigError(
+            "training.loss must be categorical_crossentropy (aliases: categoricalcrossentropy, cce)"
+        )
     if print_every <= 0:
         raise ConfigError("training.print_every must be > 0")
     if early_stopping_patience < 0:
         raise ConfigError("training.early_stopping_patience must be >= 0")
     if min_delta < 0:
         raise ConfigError("training.min_delta must be >= 0")
+    normalized_optimizer = optimizer.strip().lower().replace("-", "_")
+    if normalized_optimizer not in {"sgd", "adam"}:
+        raise ConfigError("training.optimizer must be one of: sgd, adam")
+    if not (0 < float(adam_beta1) < 1):
+        raise ConfigError("training.adam_beta1 must satisfy 0 < adam_beta1 < 1")
+    if not (0 < float(adam_beta2) < 1):
+        raise ConfigError("training.adam_beta2 must satisfy 0 < adam_beta2 < 1")
+    if float(adam_epsilon) <= 0:
+        raise ConfigError("training.adam_epsilon must be > 0")
 
     val_split = data["val_split"]
     _require_type(val_split, (int, float), "data.val_split")
@@ -94,7 +120,7 @@ def validate_config(config: dict) -> None:
         raise ConfigError("data.val_split must be between 0 and 1 (exclusive)")
 
 
-def load_config(path: str | Path) -> dict:
+def load_config(path: str | Path) -> dict[str, Any]:
     config_path = Path(path)
     if not config_path.exists():
         raise ConfigError(f"Config file not found: {config_path}")

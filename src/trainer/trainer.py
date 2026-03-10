@@ -3,7 +3,7 @@ Training loop utilities for the MLP classifier.
 """
 
 from pathlib import Path
-from typing import Dict, Iterator, Tuple
+from typing import Dict, Iterator, Protocol, TypedDict, cast, Tuple
 
 import numpy as np
 
@@ -15,6 +15,38 @@ except ImportError:  # Allows direct package import style: from src.trainer impo
     from src.mlp.mlp import MLP
     from src.mlp.io import save_model, save_training_history
     from src.trainer.visualization import save_training_curves
+
+
+class TrainingHistory(TypedDict):
+    train_loss: list[float]
+    val_loss: list[float]
+    train_accuracy: list[float]
+    val_accuracy: list[float]
+
+
+class TrainResult(TypedDict):
+    model: MLP
+    history: TrainingHistory
+    best_epoch: int
+    best_val_loss: float
+    curve_paths: Dict[str, str]
+
+
+class ConfigData(TypedDict):
+    model: Dict[str, object]
+    training: Dict[str, object]
+    data: Dict[str, object]
+
+
+class TrainArgs(Protocol):
+    config: str
+    config_data: ConfigData
+    train_data: str
+    val_data: str
+    model_dir: str
+    viz_dir: str
+    seed: int
+    verbose: bool
 
 
 def _load_npz_dataset(path: str) -> Tuple[np.ndarray, np.ndarray]:
@@ -62,8 +94,8 @@ def _evaluate(model: MLP, X: np.ndarray, y: np.ndarray) -> Dict[str, float]:
 def _save_checkpoint(
     model: MLP,
     model_dir: Path,
-    args,
-    history: Dict[str, list],
+    args: TrainArgs,
+    history: TrainingHistory,
     best_epoch: int,
     best_val_loss: float,
 ) -> None:
@@ -73,6 +105,7 @@ def _save_checkpoint(
         "seed": args.seed,
         "best_epoch": best_epoch,
         "best_val_loss": float(best_val_loss),
+        "optimizer": str(args.config_data["training"].get("optimizer", "sgd")),
         "train_data_path": args.train_data,
         "val_data_path": args.val_data,
         "config_path": args.config,
@@ -82,13 +115,13 @@ def _save_checkpoint(
     save_training_history(history, model_dir)
 
 
-def train_model(args) -> Dict[str, object]:
+def train_model(args: TrainArgs) -> TrainResult:
     """
     Train the MLP model from preprocessed NPZ datasets.
     """
     cfg = args.config_data
-    model_cfg = cfg["model"]
-    train_cfg = cfg["training"]
+    model_cfg = cast(Dict[str, object], cfg["model"])
+    train_cfg = cast(Dict[str, object], cfg["training"])
 
     X_train, y_train = _load_npz_dataset(args.train_data)
     X_val, y_val = _load_npz_dataset(args.val_data)
@@ -102,7 +135,7 @@ def train_model(args) -> Dict[str, object]:
     if X_val.shape[0] != y_val.shape[0]:
         raise ValueError("Validation feature/label counts do not match")
 
-    layer_dims = model_cfg["layer_dims"]
+    layer_dims = cast(list[int], model_cfg["layer_dims"])
     n_features = X_train.shape[1]
     n_classes = int(max(np.max(y_train), np.max(y_val)) + 1)
 
@@ -118,15 +151,29 @@ def train_model(args) -> Dict[str, object]:
     model = MLP(layer_dims=layer_dims, seed=args.seed)
     rng = np.random.default_rng(args.seed)
 
-    epochs = train_cfg["epochs"]
+    epochs = int(train_cfg["epochs"])
     learning_rate = float(train_cfg["learning_rate"])
     batch_size = int(train_cfg["batch_size"])
+    loss_name = str(train_cfg["loss"]).strip().lower().replace("-", "_")
+    optimizer_name = str(train_cfg.get("optimizer", "sgd")).strip().lower().replace("-", "_")
+    adam_beta1 = float(train_cfg.get("adam_beta1", 0.9))
+    adam_beta2 = float(train_cfg.get("adam_beta2", 0.999))
+    adam_epsilon = float(train_cfg.get("adam_epsilon", 1e-8))
     shuffle = bool(train_cfg["shuffle"])
     print_every = int(train_cfg["print_every"])
     early_stopping_patience = int(train_cfg["early_stopping_patience"])
     min_delta = float(train_cfg["min_delta"])
 
-    history: Dict[str, list] = {
+    if loss_name not in {"categorical_crossentropy", "categoricalcrossentropy", "cce"}:
+        raise ValueError(
+            f"Unsupported training loss '{train_cfg['loss']}'. Only categorical_crossentropy is implemented."
+        )
+    if optimizer_name not in {"sgd", "adam"}:
+        raise ValueError(
+            f"Unsupported optimizer '{train_cfg.get('optimizer')}'. Supported: sgd, adam."
+        )
+
+    history: TrainingHistory = {
         "train_loss": [],
         "val_loss": [],
         "train_accuracy": [],
@@ -139,7 +186,15 @@ def train_model(args) -> Dict[str, object]:
 
     for epoch in range(1, epochs + 1):
         for X_batch, y_batch in _iter_minibatches(X_train, y_train, batch_size, shuffle, rng):
-            model.train_step(X_batch, y_batch, learning_rate)
+            model.train_step(
+                X_batch,
+                y_batch,
+                learning_rate,
+                optimizer=optimizer_name,
+                adam_beta1=adam_beta1,
+                adam_beta2=adam_beta2,
+                adam_epsilon=adam_epsilon,
+            )
 
         train_metrics = _evaluate(model, X_train, y_train)
         val_metrics = _evaluate(model, X_val, y_val)
@@ -153,7 +208,8 @@ def train_model(args) -> Dict[str, object]:
             print(
                 f"Epoch {epoch:04d}/{epochs} | "
                 f"train_loss={train_metrics['loss']:.6f} val_loss={val_metrics['loss']:.6f} | "
-                f"train_acc={train_metrics['accuracy']:.2f}% val_acc={val_metrics['accuracy']:.2f}%"
+                f"train_acc={train_metrics['accuracy']:.2f}% val_acc={val_metrics['accuracy']:.2f}% | "
+                f"optimizer={optimizer_name}"
             )
 
         if val_metrics["loss"] < (best_val_loss - min_delta):
@@ -172,13 +228,19 @@ def train_model(args) -> Dict[str, object]:
             break
 
     if best_epoch == 0:
-        # Safety fallback when min_delta prevents any tracked improvement.
         best_epoch = len(history["val_loss"])
         best_val_loss = history["val_loss"][-1]
         _save_checkpoint(model, Path(args.model_dir), args, history, best_epoch, best_val_loss)
 
+    percent = 100.0
+    best_train_loss = history["train_loss"][best_epoch - 1]
+    best_train_accuracy = history["train_accuracy"][best_epoch - 1] / percent
+    best_val_accuracy = history["val_accuracy"][best_epoch - 1] / percent
+
     print(
-        f"[TRAIN COMPLETE] best_epoch={best_epoch}, best_val_loss={best_val_loss:.6f}, "
+        f"[TRAIN COMPLETE] best_epoch={best_epoch}, "
+        f"best_train_loss={best_train_loss:.6f}, best_train_acc={best_train_accuracy:.6f}, "
+        f"best_val_loss={best_val_loss:.6f}, best_val_acc={best_val_accuracy:.6f}, "
         f"artifacts={Path(args.model_dir)}"
     )
 

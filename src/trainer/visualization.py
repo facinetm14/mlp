@@ -9,8 +9,8 @@ import matplotlib.pyplot as plt
 
 
 def _save_line_plot(
-    train_values: list,
-    val_values: list,
+    train_values: list[float],
+    val_values: list[float],
     ylabel: str,
     title: str,
     output_path: Path,
@@ -29,7 +29,7 @@ def _save_line_plot(
     plt.close()
 
 
-def save_training_curves(history: Dict[str, list], output_dir: str) -> Dict[str, str]:
+def save_training_curves(history: Dict[str, list[float]], output_dir: str) -> Dict[str, str]:
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
 

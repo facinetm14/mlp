@@ -1,7 +1,7 @@
 
 from pathlib import Path
 import json
-from typing import Dict, Tuple
+from typing import Any, Dict, Tuple
 
 try:
     from mlp.mlp import MLP
@@ -9,7 +9,7 @@ except ImportError:  # Allows direct package import style: from src.mlp.io impor
     from src.mlp.mlp import MLP
 
 
-def save_model(model: MLP, metadata: Dict, model_dir: str | Path) -> Dict[str, str]:
+def save_model(model: MLP, metadata: Dict[str, Any], model_dir: str | Path) -> Dict[str, str]:
     out_dir = Path(model_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -32,7 +32,7 @@ def save_model(model: MLP, metadata: Dict, model_dir: str | Path) -> Dict[str, s
     }
 
 
-def load_model(model_dir: str | Path) -> Tuple[MLP, Dict]:
+def load_model(model_dir: str | Path) -> Tuple[MLP, Dict[str, Any]]:
     in_dir = Path(model_dir)
     weights_path = in_dir / "model_weights.npz"
     meta_path = in_dir / "model_meta.json"
@@ -59,7 +59,7 @@ def load_model(model_dir: str | Path) -> Tuple[MLP, Dict]:
     return model, metadata
 
 
-def save_training_history(history: Dict[str, list], model_dir: str | Path) -> str:
+def save_training_history(history: Dict[str, list[float]], model_dir: str | Path) -> str:
     out_dir = Path(model_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     history_path = out_dir / "training_history.json"
@@ -70,7 +70,7 @@ def save_training_history(history: Dict[str, list], model_dir: str | Path) -> st
     return str(history_path)
 
 
-def load_training_history(model_dir: str | Path) -> Dict[str, list]:
+def load_training_history(model_dir: str | Path) -> Dict[str, list[float]]:
     history_path = Path(model_dir) / "training_history.json"
     if not history_path.exists():
         raise FileNotFoundError(f"Training history file not found: {history_path}")
