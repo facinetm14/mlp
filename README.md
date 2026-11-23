@@ -1,5 +1,7 @@
 # MLP From Scratch
 
+For a short code review, start with the [numerical tests](tests/test_mlp_math.py), then follow [preprocessing](tests/test_preprocess.py) and the [CLI integration test](tests/test_cli_integration.py). Together they cover three distinct failure modes: incorrect model math, inconsistent inputs, and a broken training or prediction command.
+
 ## Overview
 Multilayer Perceptron (MLP) classifier for breast cancer diagnosis (`B`/`M`) built from scratch with NumPy.
 
